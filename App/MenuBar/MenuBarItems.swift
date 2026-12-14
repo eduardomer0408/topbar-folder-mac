@@ -184,7 +184,7 @@ final class ItemOwners {
         let element: AXUIElement
     }
 
-    private let queue = DispatchQueue(label: "com.rackslabs.drawer.owners", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "local.cajon.drawer.owners", qos: .userInitiated)
     private let lock = NSLock()
     private var matches: [CGWindowID: Match] = [:]
 

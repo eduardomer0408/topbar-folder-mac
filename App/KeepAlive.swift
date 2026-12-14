@@ -9,12 +9,12 @@ import ServiceManagement
 /// Se escribe al momento (no con UserDefaults, que puede perderse si el proceso muere de golpe)
 /// y solo vive en el contenedor de la app.
 enum Diagnostics {
-    private static let queue = DispatchQueue(label: "com.rackslabs.drawer.diagnostics")
+    private static let queue = DispatchQueue(label: "local.cajon.drawer.diagnostics")
     private static let maxBytes = 256 * 1024
 
     static let folder: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let folder = base.appendingPathComponent("Drawer", isDirectory: true)
+        let folder = base.appendingPathComponent("CajonLocal", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return folder
     }()
@@ -83,9 +83,9 @@ enum Diagnostics {
 @Observable
 final class LoginItem {
     static let shared = LoginItem()
-    static let agentLabel = "com.rackslabs.drawer.agent"
+    static let agentLabel = "local.cajon.drawer.agent"
 
-    @ObservationIgnored private let agent = SMAppService.agent(plistName: "com.rackslabs.drawer.agent.plist")
+    @ObservationIgnored private let agent = SMAppService.agent(plistName: "local.cajon.drawer.agent.plist")
     private(set) var isEnabled = false
 
     /// Esta copia la ha arrancado el agente (y macOS la vigila).
@@ -155,8 +155,8 @@ final class LoginItem {
 final class AppLifecycle {
     static let shared = AppLifecycle()
 
-    private static let handOverNotification = Notification.Name("com.rackslabs.drawer.handover")
-    private static let showNotification = Notification.Name("com.rackslabs.drawer.show")
+    private static let handOverNotification = Notification.Name("local.cajon.drawer.handover")
+    private static let showNotification = Notification.Name("local.cajon.drawer.show")
     private static let takeoverArgument = "--takeover"
 
     /// El usuario ha pulsado «Salir del cajón»: es el único cierre que macOS no debe deshacer.

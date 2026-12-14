@@ -29,6 +29,9 @@ final class Bar {
     private(set) var isMisordered = false
     /// Cambia cada vez que llegan imágenes o dueños nuevos, para que la vista se redibuje.
     private(set) var revision = 0
+    @ObservationIgnored private let extras = AccessibleExtras()
+    @ObservationIgnored private var dividerEdge: CGFloat?
+    @ObservationIgnored private var refreshGeneration = 0
 
     @ObservationIgnored let drawerItem: NSStatusItem
     @ObservationIgnored let separatorItem: NSStatusItem
@@ -36,10 +39,15 @@ final class Bar {
     @ObservationIgnored private var closeWatcher: Timer?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
 
-    static let drawerName = "com.rackslabs.drawer.button"
-    static let separatorName = "com.rackslabs.drawer.separator"
+    static let drawerName = "local.cajon.drawer.button"
+    static let separatorName = "local.cajon.drawer.separator"
     /// Más ancho que cualquier pantalla: basta para sacar de ella todo lo que quede a la izquierda.
-    private static let hidingLength: CGFloat = 10_000
+    private var hidingLength: CGFloat {
+        guard let screen = separatorItem.button?.window?.screen ?? NSScreen.main else { return 320 }
+        let limit = floor(screen.frame.width / 2) - 64
+        guard let right = screen.auxiliaryTopRightArea, let edge = dividerEdge else { return limit }
+        return max(Self.separatorLength, min(limit, edge - right.minX - 48))
+    }
     private static let separatorLength: CGFloat = 14
 
     init() {
@@ -96,7 +104,10 @@ final class Bar {
         closeWatcher = nil
         var target = newMode
         // Con la raya a la derecha del cajón, estirarla escondería el propio cajón.
-        if target == .hiding, checkOrder() { target = .revealed }
+        if target == .hiding, mode != .hiding, checkOrder() { target = .revealed }
+        if target == .hiding, mode != .hiding {
+            dividerEdge = separatorItem.button?.window?.frame.maxX
+        }
         let changed = target != mode
         let wasHiding = mode == .hiding
         mode = target
@@ -120,10 +131,13 @@ final class Bar {
         animation?.invalidate()
         animation = nil
         let hiding = mode == .hiding
+        let label = hiding ? "Mostrar iconos en la barra" : "Guardar iconos"
+        drawerItem.button?.image = NSImage(systemSymbolName: hiding ? "tray.full" : "tray", accessibilityDescription: label)
+        drawerItem.button?.toolTip = label
         if !hiding {
             separatorItem.button?.image = Self.separatorImage(strong: mode == .arranging || isMisordered)
         }
-        let finalLength = hiding ? Self.hidingLength : Self.separatorLength
+        let finalLength = hiding ? hidingLength : Self.separatorLength
         guard animated, let offscreen = offscreenLength else {
             separatorItem.length = finalLength
             if hiding { separatorItem.button?.image = nil }
@@ -133,7 +147,7 @@ final class Bar {
         // los iconos guardados la siguen. Al guardar, acelera hacia el final (se van); al sacarlos, frena al
         // llegar (se posan).
         let from = hiding ? min(separatorItem.length, offscreen) : offscreen
-        let to = hiding ? offscreen : Self.separatorLength
+        let to = hiding ? min(offscreen, finalLength) : Self.separatorLength
         separatorItem.length = from
         let run = { [weak self] in
             guard let self else { return }
@@ -155,20 +169,7 @@ final class Bar {
             RunLoop.main.add(timer, forMode: .common)
             self.animation = timer
         }
-        guard !hiding, let nearest = hiddenItems.last?.windowID else { run(); return }
-        // Los iconos escondidos están fuera de la pantalla y macOS tarda un poco en volver a colocarlos:
-        // primero se dejan justo detrás de la cámara, se espera a que estén ahí y luego se deslizan.
-        let deadline = Date().addingTimeInterval(0.6)
-        let wait = Timer(timeInterval: 0.03, repeats: true) { [weak self] timer in
-            guard let self, self.mode != .hiding else { timer.invalidate(); return }
-            let screenLeft = NSScreen.screens.first?.frame.minX ?? 0
-            let placed = MenuBarItems.frame(of: nearest).map { $0.maxX > screenLeft } ?? true
-            guard placed || Date() > deadline else { return }
-            timer.invalidate()
-            run()
-        }
-        RunLoop.main.add(wait, forMode: .common)
-        animation = wait
+        run()
     }
 
     @ObservationIgnored private var animation: Timer?
@@ -207,22 +208,22 @@ final class Bar {
 
     /// Vuelve a mirar la barra. `capture`: además, guarda la imagen de cada icono (si hay permiso).
     func refresh(capture: Bool = false, completion: (() -> Void)? = nil) {
-        let separatorFrame = separatorItem.button?.window?.frame
-        let drawerFrame = drawerItem.button?.window?.frame
-        var items = MenuBarItems.list(excluding: ownWindows)
-        // En macOS 26 las ventanas de los iconos son del Centro de Control y pueden no coincidir en número
-        // con las nuestras: se quitan también por posición.
-        items.removeAll { item in
-            [separatorFrame, drawerFrame].contains { frame in
-                guard let frame else { return false }
-                return abs(item.frame.minX - frame.minX) < 1 && abs(item.frame.width - frame.width) < 1
-            }
+        if mode == .hiding {
+            completion?()
+            return
         }
-        if capture { ItemImages.shared.capture(items) }
-        split(ItemOwners.shared.annotate(items), separatorFrame: separatorFrame)
-        ItemOwners.shared.refresh(items) { [weak self] in
+        let edge = separatorItem.button?.window?.frame.maxX
+        refreshGeneration += 1
+        let generation = refreshGeneration
+        extras.read { [weak self] entries in
             guard let self else { return }
-            self.split(ItemOwners.shared.annotate(items), separatorFrame: separatorFrame)
+            if self.refreshGeneration == generation, let edge {
+                self.extras.elements = Dictionary(uniqueKeysWithValues: entries.map { ($0.item.windowID, $0.element) })
+                let items = entries.map(\.item)
+                self.hiddenItems = items.filter { !$0.isFixed && $0.frame.midX < edge }
+                self.visibleItems = items.filter { $0.isFixed || $0.frame.midX >= edge }
+                self.revision += 1
+            }
             completion?()
         }
     }
@@ -249,14 +250,11 @@ final class Bar {
         orderCheck?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            let wasMisordered = self.isMisordered
-            if self.checkOrder(), self.mode == .hiding {
-                self.setMode(.revealed)
-            } else if wasMisordered, !self.isMisordered, self.mode == .revealed {
-                self.setMode(.hiding)
-            } else {
-                self.apply()
-            }
+            // The expanded separator has a virtual frame on macOS 27.
+            // Compare positions only while the separator is at its resting width.
+            guard self.mode != .hiding, self.animation == nil else { return }
+            self.checkOrder()
+
         }
         orderCheck = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
@@ -280,21 +278,17 @@ final class Bar {
     /// Abre el menú de un icono guardado: saca los iconos un momento, pulsa el icono por ti y los vuelve
     /// a guardar cuando se cierra su menú. Sin permiso de Accesibilidad, solo los saca y lo pulsas tú.
     func open(_ item: MenuBarItem) {
-        let match = ItemOwners.shared.match(for: item.windowID)
-        Diagnostics.log("abrir: \(item.displayName)")
+        guard let element = extras.elements[item.windowID] else { return }
         setMode(.revealed, animated: false)
-        guard Permissions.canControl else { return }
-        waitUntilOnScreen(item.windowID, deadline: Date().addingTimeInterval(1.0)) { [weak self] frame in
-            guard let self else { return }
-            var pressed = false
-            if let element = match?.element {
-                pressed = AXUIElementPerformAction(element, kAXPressAction as CFString) == .success
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self, self.mode == .revealed else { return }
+            let pressed = AXUIElementPerformAction(element, kAXPressAction as CFString) == .success
+            if !pressed, let position = element.pointAttribute(kAXPositionAttribute),
+               let size = element.sizeAttribute(kAXSizeAttribute) {
+                let center = CGPoint(x: position.x + size.width / 2, y: position.y + size.height / 2)
+                if CGDisplayBounds(CGMainDisplayID()).contains(center) { Permissions.click(at: center) }
             }
-            if !pressed, let frame {
-                Permissions.click(at: CGPoint(x: frame.midX, y: frame.midY))
-                pressed = true
-            }
-            self.watchMenu(of: match?.owner.pid)
+            self.watchMenu(of: item.owner?.pid)
         }
     }
 

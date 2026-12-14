@@ -1,3 +1,13 @@
+# Cajón local para macOS
+
+Adaptación de Cajón by Racks para macOS 27. La bandeja despliega y recoge los iconos en la propia barra. Con clic derecho en la bandeja, elige **Ordenar la barra**, mantén pulsada **⌘** y arrastra los iconos que quieras guardar a la izquierda de la raya. Pulsa **Listo** para terminar.
+
+[Descargar Cajón local para Apple Silicon](https://github.com/eduardomer0408/topbar-folder-mac/releases/tag/cajon-local-1.0.0). Descomprime el ZIP y copia la app a Aplicaciones. Esta compilación lleva firma local ad hoc. El panel accesible con **⌃⌥⌘B** requiere Accesibilidad para listar y abrir los iconos de otras apps.
+
+Para compilar esta variante en macOS, instala las herramientas de línea de comandos de Apple y ejecuta `scripts/build-local.sh`. El script imprime la ruta de la app generada y utiliza los recursos del DMG original incluido en el repositorio.
+
+## Documentación del proyecto original
+
 # Cajón by Racks
 
 Un cajón para los iconos de la barra de menús de macOS. En inglés se llama *Drawer by Racks*; en el Mac aparece como «Cajón» o «Drawer», según el idioma del sistema.

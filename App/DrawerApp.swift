@@ -70,6 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         state.refresh()
         watchPermission()
+        watchExpandedMenuBar()
         Diagnostics.log("Accesibilidad: \(state.canControl ? "sí" : "no"), Grabación de pantalla: \(state.canSeeIcons ? "sí" : "no")")
 
         start()
@@ -93,8 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
             guard let self, let bar = self.bar else { return }
             // Se capturan los iconos mientras se ven, y luego se guardan.
-            bar.refresh(capture: true)
-            bar.setMode(.hiding)
+            bar.refresh(capture: true) { if bar.mode == .revealed { bar.setMode(.hiding) } }
             // Para saber qué se reconoce: el nombre de cada icono y si hay imagen (*).
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                 bar.refresh {
@@ -131,6 +131,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Mientras falte el permiso de Accesibilidad se mira cada 2 s: se da en Ajustes del Sistema,
     /// normalmente con el cajón ya cerrado.
+    private func watchExpandedMenuBar() {
+        var trackingNativeExpansion = false
+        let timer = Timer(timeInterval: 0.18, repeats: true) { [weak self] _ in
+            guard let self, let bar = self.bar, self.state.canControl,
+                  let agent = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.MenuBarAgent").first else { return }
+            let application = AXUIElementCreateApplication(agent.processIdentifier)
+            AXUIElementSetMessagingTimeout(application, 0.06)
+            guard let menu: AXUIElement = application.attribute("AXExtrasMenuBar"),
+                  let children: [AXUIElement] = menu.attribute(kAXChildrenAttribute) else { return }
+            let identifiers: [String] = children.compactMap { $0.attribute(kAXIdentifierAttribute) }
+            let expanded = identifiers.contains("menu-bar-overflow-indicator-expanded")
+            if expanded && !trackingNativeExpansion && bar.mode == .hiding {
+                bar.setMode(.revealed, animated: false)
+            } else if trackingNativeExpansion && identifiers.contains("menu-bar-overflow-indicator") && bar.mode == .revealed {
+                bar.setMode(.hiding, animated: false)
+            }
+            trackingNativeExpansion = expanded
+        }
+        timer.tolerance = 0.03
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
     private func watchPermission() {
         guard !state.canControl, permissionTimer == nil else { return }
         let timer = Timer(timeInterval: 2, repeats: true) { [weak self] timer in
@@ -159,7 +181,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             finishArranging()
             return
         }
-        toggleDrawer()
+        guard let bar else { return }
+        closeDrawer()
+        bar.setMode(bar.mode == .hiding ? .revealed : .hiding, animated: false)
     }
 
     /// Menú del clic derecho: lo justo para no tener que abrir el cajón.
@@ -268,8 +292,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func finishArranging() {
-        bar?.setMode(.hiding)
-        closeHint()
+        guard let bar else { return }
+        bar.refresh { [weak self] in
+            guard bar.mode == .arranging else { return }
+            bar.setMode(.hiding)
+            self?.closeHint()
+        }
     }
 
     private func closeHint() {
